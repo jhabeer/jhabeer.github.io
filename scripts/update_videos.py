@@ -2,7 +2,8 @@
 """Refresh assets/videos.json from the public YouTube RSS feed of @jabdulmedia.
 Only videos the channel has made public appear in the feed. Titles that look like
 the old Web3/airdrop uploads are skipped so the site stays about AI and websites.
-YouTube Shorts are also skipped: the site only lists full-length videos."""
+YouTube Shorts are also skipped: the site only lists full-length videos.
+Upcoming premieres and scheduled live streams are skipped too, until they have actually gone live."""
 import json, re, html, urllib.request, datetime, pathlib
 
 CHANNEL_ID = "UCstd2Mk6sJF5Y8oCo-fQXKg"
@@ -22,6 +23,24 @@ def is_short(video_id):
     return "/shorts/" in final and "/watch" not in final
 
 
+def is_upcoming(video_id):
+    """An upcoming premiere or scheduled stream shows isUpcoming on its watch page."""
+    url = f"https://www.youtube.com/watch?v={video_id}"
+    req = urllib.request.Request(url, headers={**UA, "Accept-Language": "en", "Cookie": "CONSENT=YES+1"})
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        page = resp.read().decode("utf-8", "replace")
+    if '"isUpcoming":true' in page:
+        return True
+    m = re.search(r'"playabilityStatus":\{"status":"([A-Z_]+)"', page)
+    if m and m.group(1) == "LIVE_STREAM_OFFLINE":
+        return True
+    if not m and '"playabilityStatus"' not in page:
+        # Could not read the player data; fail safe and leave the video out for now
+        print("Could not read playability for", video_id, "skipping for now")
+        return True
+    return False
+
+
 url = f"https://www.youtube.com/feeds/videos.xml?channel_id={CHANNEL_ID}"
 req = urllib.request.Request(url, headers=UA)
 xml = urllib.request.urlopen(req, timeout=30).read().decode("utf-8")
@@ -34,6 +53,9 @@ for e in re.findall(r"<entry>(.*?)</entry>", xml, re.S):
         continue
     if is_short(vid):
         print("Skipping Short", vid, title)
+        continue
+    if is_upcoming(vid):
+        print("Skipping upcoming premiere or scheduled video", vid, title)
         continue
     vids.append({"id": vid, "title": title, "published": pub})
 if not vids:
